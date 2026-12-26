@@ -1,0 +1,69 @@
+name: Make the signing key
+
+# Run this ONCE, by hand, from the Actions tab.
+#
+# It makes the app's signing key on GitHub's machine and saves it straight into this
+# repository's secrets. Nobody sees the key or its password: not in a chat, not on a
+# laptop, not in the code. Every later build signs the app with it, which is what
+# lets a new version install over the old one.
+#
+# It needs one thing first: a secret named KEY_MAKER_TOKEN holding a GitHub
+# fine-grained token for this repository only, with "Secrets: Read and write".
+# Delete that token and that secret once this has run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      replace:
+        description: "Type REPLACE only if you mean to throw away the old key. The installed app would then need to be removed and installed again."
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  make-key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.KEY_MAKER_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      REPLACE: ${{ inputs.replace }}
+    steps:
+      - name: Check the token is there
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Add the KEY_MAKER_TOKEN secret first."
+            exit 1
+          fi
+
+      - name: Refuse to overwrite a key that already exists
+        run: |
+          if gh api "repos/$GH_REPO/actions/secrets/SIGNING_KEYSTORE_B64" --silent 2>/dev/null; then
+            if [ "$REPLACE" != "REPLACE" ]; then
+              echo "::error::A signing key already exists. Nothing was changed."
+              exit 1
+            fi
+            echo "::warning::Replacing the old signing key, as asked."
+          fi
+
+      - name: Make the key and save it into the secrets
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK=$(mktemp -d)
+          KEY_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$KEY_PASSWORD"
+          export KEY_PASSWORD
+          keytool -genkeypair \
+            -alias onepeace -keyalg RSA -keysize 3072 -sigalg SHA256withRSA \
+            -validity 18250 -storetype PKCS12 \
+            -keystore "$WORK/release.p12" \
+            -storepass:env KEY_PASSWORD -keypass:env KEY_PASSWORD \
+            -dname "CN=One Peace app"
+          base64 -w0 "$WORK/release.p12" | gh secret set SIGNING_KEYSTORE_B64
+          printf '%s' "$KEY_PASSWORD" | gh secret set SIGNING_PASSWORD
+          echo "The key's public fingerprint (safe to show):"
+          keytool -list -keystore "$WORK/release.p12" -storepass:env KEY_PASSWORD -alias onepeace | grep -i fingerprint
+          rm -rf "$WORK"
+          echo "Done. Now delete the KEY_MAKER_TOKEN secret and the token itself."

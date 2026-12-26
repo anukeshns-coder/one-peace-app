@@ -1,0 +1,80 @@
+name: Build the app
+
+# Runs each time the code changes, or when started by hand from the Actions tab.
+# It builds the app file, signs it with the key kept in this repository's secrets,
+# and puts it on the Releases page so it can be downloaded on the phone.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish the app file on the Releases page
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for the signing key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::notice::No signing key yet, so this run only checks that the code builds. Run 'Make the signing key' once to get an installable app."
+            echo "found=no" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Check the code builds (no key yet, nothing is published)
+        if: steps.key.outputs.found == 'no'
+        run: ./gradlew --no-daemon :recordertest:testDebugUnitTest :recordertest:assembleDebug
+
+      - name: Run the checks and build the app
+        if: steps.key.outputs.found == 'yes'
+        env:
+          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: ./gradlew --no-daemon :recordertest:testReleaseUnitTest :recordertest:assembleRelease
+
+      - name: Check the app file is signed
+        if: steps.key.outputs.found == 'yes'
+        run: |
+          APK=recordertest/build/outputs/apk/release/recordertest-release.apk
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          cp "$APK" "walk-recorder-test-$BUILD_NUMBER.apk"
+
+      - name: Remove the key from the build machine
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Put the app file on the Releases page
+        if: steps.key.outputs.found == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$BUILD_NUMBER" "walk-recorder-test-$BUILD_NUMBER.apk" \
+            --title "Walk recorder test, build $BUILD_NUMBER" \
+            --notes "Open this page on the phone and tap the .apk file to download it, then tap it to install."
