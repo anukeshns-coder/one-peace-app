@@ -1,0 +1,130 @@
+name: Deploy the Worker
+
+# Puts the small Cloudflare Worker (worker/) online. It runs when the Worker's code
+# changes, or when started by hand from the Actions tab.
+#
+# The keys come from this repository's secrets, so nobody has to open Cloudflare's
+# settings and no key is ever in the code or in a log:
+#   CLOUDFLARE_ACCOUNT_ID   which Cloudflare account to deploy to
+#   CLOUDFLARE_API_TOKEN    lets this workflow deploy the Worker
+#   NOTION_TOKEN            (optional for now) copied into the Worker's own locked
+#                           secrets, ready for the stage that talks to Notion
+
+on:
+  push:
+    branches: [main, claude/project-thread-nmbqlf]
+    paths: ["worker/**", ".github/workflows/deploy-worker.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+env:
+  WRANGLER_VERSION: 4.177.0
+  WORKER_NAME: one-peace
+  API: https://api.cloudflare.com/client/v4
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run the Worker's tests
+        run: node --test
+
+      - name: Check the Cloudflare keys are saved
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::These secrets are not saved yet:$missing. Nothing was deployed. Run this again once they are in."
+            exit 1
+          fi
+          # An account ID is 32 letters and digits. Say so if it looks like something else,
+          # without showing it.
+          if ! printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | grep -Eq '^[0-9a-f]{32}$'; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID does not look like an account ID (32 letters and digits, no spaces). It has ${#CLOUDFLARE_ACCOUNT_ID} characters."
+            exit 1
+          fi
+
+      - name: Check the Cloudflare key works
+        run: |
+          set -euo pipefail
+          # Only "success" and Cloudflare's own messages are shown, never the key.
+          curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/user/tokens/verify" \
+            | jq '{success, status: .result.status, errors: [.errors[]?.message]}' | tee verify.json
+          jq -e '.success == true and .status == "active"' verify.json > /dev/null \
+            || { echo "::error::Cloudflare did not accept CLOUDFLARE_API_TOKEN."; exit 1; }
+          rm -f verify.json
+
+      - name: Make sure the account has a workers.dev address
+        run: |
+          set -euo pipefail
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          sub=$(curl -sS -m 30 -H "$auth" "$API/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          if [ -z "$sub" ]; then
+            want="onepeace-$(openssl rand -hex 3)"
+            echo "No workers.dev address yet, so asking for: $want"
+            curl -sS -m 30 -X PUT -H "$auth" -H "Content-Type: application/json" \
+              --data "{\"subdomain\":\"$want\"}" "$API/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+              | jq '{success, errors: [.errors[]?.message]}'
+            sub=$(curl -sS -m 30 -H "$auth" "$API/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          fi
+          [ -n "$sub" ] || { echo "::error::Could not find or make a workers.dev address for this account."; exit 1; }
+          echo "WORKER_URL=https://$WORKER_NAME.$sub.workers.dev" >> "$GITHUB_ENV"
+
+      - name: Deploy
+        run: npx --yes "wrangler@$WRANGLER_VERSION" deploy
+
+      - name: Copy the Notion key into the Worker's locked secrets
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$NOTION_TOKEN" ]; then
+            echo "::notice::NOTION_TOKEN is not saved yet. That is fine for the voice test."
+            exit 0
+          fi
+          printf '%s' "$NOTION_TOKEN" | npx --yes "wrangler@$WRANGLER_VERSION" secret put NOTION_TOKEN > /dev/null
+          echo "Notion key copied."
+
+      - name: Check the Worker answers
+        run: |
+          set -euo pipefail
+          echo "Worker address: $WORKER_URL"
+          # A brand new workers.dev address can take a few minutes before it answers.
+          for try in $(seq 1 30); do
+            code=$(curl -sS -m 20 -o health.json -w '%{http_code}' "$WORKER_URL/health" || true)
+            if [ "$code" = "200" ] && jq -e '.ok == true' health.json > /dev/null; then
+              echo "The Worker is up."
+              # No key: it must refuse.
+              refused=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -X POST --data-binary 'x' "$WORKER_URL/transcribe")
+              [ "$refused" = "401" ] || { echo "::error::The Worker did not refuse a call with no key (got $refused)."; exit 1; }
+              echo "It refuses calls with no key."
+              echo "### Worker address" >> "$GITHUB_STEP_SUMMARY"
+              echo "$WORKER_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Not up yet (try $try, got $code). Waiting."
+            sleep 10
+          done
+          echo "::error::The Worker did not answer at $WORKER_URL/health."
+          exit 1
