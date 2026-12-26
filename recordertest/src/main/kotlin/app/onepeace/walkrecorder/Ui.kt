@@ -6,6 +6,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -31,9 +33,11 @@ class Look(private val context: Context) {
     val regular: Typeface = context.resources.getFont(R.font.atkinson_regular)
     val bold: Typeface = context.resources.getFont(R.font.atkinson_bold)
     val title: Typeface = try {
-        Typeface.Builder(context.resources, R.font.bricolage)
+        // Bricolage Grotesque is one file holding every weight. Ask for 700.
+        val font = Font.Builder(context.resources, R.font.bricolage)
             .setFontVariationSettings("'wght' 700")
             .build()
+        Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).build()
     } catch (e: Exception) {
         bold
     }
