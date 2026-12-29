@@ -6,3 +6,6 @@ local.properties
 *.p12
 *.apk
 .idea/
+__pycache__/
+node_modules/
+.wrangler/

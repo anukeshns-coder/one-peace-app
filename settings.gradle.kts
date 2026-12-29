@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "one-peace-app"
 include(":recordertest")
+include(":app")
