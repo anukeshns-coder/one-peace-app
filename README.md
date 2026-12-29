@@ -20,6 +20,20 @@ How it works:
   parts" means Android blocked the microphone.
 - Nothing leaves the phone. The app has no internet permission.
 
+## Stage 2: voice test (`worker/` and `tools/voicetest/`)
+
+`worker/` is the app's small Cloudflare Worker. For now it has one job: `POST /transcribe`
+takes an audio file and returns the words, using Workers AI (whisper-large-v3-turbo). It
+stores nothing and logs nothing. Calls need an access key; only the key's hash is in the
+code (`worker/wrangler.toml`).
+
+`.github/workflows/deploy-worker.yml` puts the Worker online. It reads the Cloudflare keys
+from the repository's secrets, so nobody has to open Cloudflare's settings.
+
+`tools/voicetest/voicetest.py` compares the Worker with the laptop Transcription App's
+model (faster-whisper medium.en) on a private recording, and times both. The recording and
+the words stay in a work folder outside this repository. Only numbers are printed.
+
 ## Building
 
 GitHub Actions builds the app (`.github/workflows/build.yml`) and puts the `.apk` on the
