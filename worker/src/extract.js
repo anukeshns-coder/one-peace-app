@@ -44,7 +44,7 @@ function nightPrompt(body) {
     `done: for each of today's top three tasks, in order, "yes" if the person said it got done, "no" if they said it did not, "unknown" if they did not say. Always three answers.\n` +
     `Today's top three were:\n${top3 || "(none set)"}\n` +
     `tomorrow: up to three tasks the person named as tomorrow's priorities. One short line each, starting with a verb where it fits.\n` +
-    `mood: where the person said their mood sat today, as a number from -3 (very low) through 0 (steady, even, fine, okay) to 3 (very high). "unknown" if not said.\n` +
+    `mood: where the person said their mood sat today, as a number: -3 very low, -2 low, -1 a bit low, 0 steady (even, fine, okay), 1 a bit up, 2 high, 3 very high. "unknown" if not said.\n` +
     `energy: the person's energy today: very low, low, normal, high or very high. "unknown" if not said.\n` +
     `felt: any of these that the person said showed up today, copied exactly: ${felt || "(none)"}. Empty if none were said.\n\n` +
     `The journal:\n\n${parts}`;
@@ -63,8 +63,9 @@ const LABELS = {
 };
 
 function tidyLine(s) {
-  const line = String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  let line = String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
   if (!line || /^(unknown|none|n\/a|not said|nothing)\.?$/i.test(line)) return "";
+  if (!/^I\b/.test(line)) line = line[0].toUpperCase() + line.slice(1);
   return line;
 }
 
@@ -73,6 +74,34 @@ function tidyList(list, max) {
 }
 
 const ENERGY = { "very low": 1, low: 2, normal: 3, high: 4, "very high": 5 };
+
+/** Reads a mood straight from a short spoken answer such as "a bit low". Null if unsure. */
+export function moodFromWords(text) {
+  const t = ` ${String(text || "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ")} `;
+  if (!t.trim() || t.split(" ").length > 14) return null; // long answers go to the model only
+  const has = (w) => t.includes(` ${w} `);
+  if (has("very low")) return -3;
+  if (has("very high")) return 3;
+  if (has("a bit low") || has("bit low") || has("little low") || has("slightly low")) return -1;
+  if (has("a bit up") || has("bit up") || has("little up") || has("a bit high") || has("bit high")) return 1;
+  if (has("steady") || has("even") || has("fine") || has("okay") || has("ok") || has("normal") || has("neutral")) return 0;
+  if (has("low") || has("down")) return -2;
+  if (has("high") || has("up")) return 2;
+  return null;
+}
+
+/** Reads energy (1 very low to 5 very high) from a short spoken answer. Null if unsure. */
+export function energyFromWords(text) {
+  const t = ` ${String(text || "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ")} `;
+  if (!t.trim() || t.split(" ").length > 14) return null;
+  const has = (w) => t.includes(` ${w} `);
+  if (has("very low")) return 1;
+  if (has("very high")) return 5;
+  if (has("normal") || has("okay") || has("ok") || has("fine") || has("average") || has("steady")) return 3;
+  if (has("low") || has("tired") || has("flat")) return 2;
+  if (has("high") || has("good")) return 4;
+  return null;
+}
 
 /** Checks the model's answer for the night journal. Anything unusable becomes empty. */
 export function checkNight(raw, body) {
@@ -92,12 +121,14 @@ export function checkNight(raw, body) {
     const match = options.find((o) => o.toLowerCase().replace(/[^\p{L}\p{N} /]/gu, "").trim() === want);
     if (match && !felt.includes(match)) felt.push(match);
   }
+  const said = (q) => (body.sections || []).filter((x) => x?.q === q).map((x) => x.text).join(" ");
   return {
     gratitudes: tidyList(a.gratitudes, 3),
     done,
     tomorrow: tidyList(a.tomorrow, 3),
-    mood,
-    energy,
+    // A short, direct answer to the mood or energy question is read by plain rules first.
+    mood: moodFromWords(said("mood")) ?? mood,
+    energy: energyFromWords(said("energy")) ?? energy,
     felt,
   };
 }

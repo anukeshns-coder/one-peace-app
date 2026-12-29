@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeFakeNotion } from "./fake-notion.js";
 import { saveDay, readDays, addJournal, readHabits, changeHabit, check, paragraphs, plainName, previousDate, toNotionValue } from "../src/notion.js";
-import { checkNight } from "../src/extract.js";
+import { checkNight, moodFromWords, energyFromWords } from "../src/extract.js";
 
 const env = { NOTION_TOKEN: "good-token" };
 const space = { practice: true, logPose: "lp", habits: "hb", captain: "" };
@@ -170,4 +170,20 @@ test("the model's answer is checked before the app sees it", () => {
   const junk = checkNight({ gratitudes: "lots", done: "yes", mood: "7", energy: "buzzing", felt: null }, body);
   assert.deepEqual(junk, { gratitudes: [], done: [null, null, null], tomorrow: [], mood: null, energy: null, felt: [] });
   assert.deepEqual(checkNight(null, body).done, [null, null, null]);
+});
+
+test("short spoken answers for mood and energy are read by plain rules", () => {
+  assert.equal(moodFromWords("A bit up."), 1);
+  assert.equal(moodFromWords("um, a bit low today"), -1);
+  assert.equal(moodFromWords("Steady"), 0);
+  assert.equal(moodFromWords("very low"), -3);
+  assert.equal(moodFromWords("pretty high"), 2);
+  assert.equal(moodFromWords("purple"), null);
+  assert.equal(moodFromWords("well it started low then by lunch it was up and after that it was sort of all over the place really"), null);
+  assert.equal(energyFromWords("Low."), 2);
+  assert.equal(energyFromWords("normal I guess"), 3);
+  assert.equal(energyFromWords("very high"), 5);
+  const out = checkNight({ mood: "unknown", energy: "unknown" }, { sections: [{ q: "mood", text: "A bit up." }, { q: "energy", text: "low" }] });
+  assert.equal(out.mood, 1);
+  assert.equal(out.energy, 2);
 });
