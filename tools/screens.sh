@@ -11,12 +11,21 @@ adb shell wm density 480
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+sleep 20; calm
 adb install -r "$APK"
 adb shell pm grant $PKG android.permission.RECORD_AUDIO
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS
-shot() { sleep "${2:-3}"; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
+# The test phone's own home screen sometimes hangs and puts a box over the app. Tap "Wait".
+calm() {
+  for _ in 1 2 3; do
+    adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -q "isn't responding" || return 0
+    adb shell input tap 250 920; sleep 2
+  done
+}
+shot() { sleep "${2:-3}"; calm; adb exec-out screencap -p > "$OUT/$1.png"; echo "shot $1"; }
 # Taps the first thing on screen whose words contain $1. Says so if it is not there.
 tap() {
+  calm
   adb exec-out uiautomator dump /dev/tty > "$RUNNER_TEMP/ui.xml" 2>/dev/null
   python3 - "$1" "$RUNNER_TEMP/ui.xml" <<'PY'
 import re, subprocess, sys
