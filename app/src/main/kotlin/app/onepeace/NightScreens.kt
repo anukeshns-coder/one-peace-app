@@ -447,7 +447,7 @@ class DoneScreen(act: MainActivity, private val date: LocalDate) : Screen(act) {
         val kept = due.count { day.ticked(it) }
 
         val frame = FrameLayout(act)
-        frame.addView(SceneView(act).apply { night = true; lanterns = GUIDED; lit = GUIDED }, FrameLayout.LayoutParams(MATCH_PARENT, look.dp(240)))
+        frame.addView(SceneView(act).apply { night = true; lanterns = GUIDED; lit = journalQuestionsDone(day) }, FrameLayout.LayoutParams(MATCH_PARENT, look.dp(240)))
         val words = look.column().apply { setPadding(look.dp(16), look.dp(18), look.dp(16), 0) }
         words.addView(look.title("Done for\nthe day"))
         words.addView(look.text(Days.longTitle(date), 14f, Ink.TEXT).apply { setPadding(0, look.dp(6), 0, 0) })
@@ -472,7 +472,10 @@ class DoneScreen(act: MainActivity, private val date: LocalDate) : Screen(act) {
                 else -> look.status(Icon.Kind.WAIT, Ink.QUIET, "Saving to Notion")
             },
         )
-        saved.addView(look.text("All six lanterns are lit. Put the phone on charge. See you in the morning.", 14f, Ink.QUIET).apply { setPadding(0, look.dp(8), 0, 0) })
+        val lit = journalQuestionsDone(day)
+        val lanternWords = if (lit >= GUIDED) "All six lanterns are lit. Put the phone on charge. See you in the morning."
+        else "$lit of $GUIDED lanterns lit. The rest can be filled in later from Today or Catch up."
+        saved.addView(look.text(lanternWords, 14f, Ink.QUIET).apply { setPadding(0, look.dp(8), 0, 0) })
 
         val bed = look.panel()
         val at = clockOf(day.bedtime)

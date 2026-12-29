@@ -222,6 +222,8 @@ class MainActivity : Activity() {
                 cell.addView(look.icon(kind, if (on) Ink.TEXT else Ink.QUIET, 22))
                 cell.addView(look.text(label, 13f, if (on) Ink.TEXT else Ink.QUIET, if (on) look.bold else look.regular).apply {
                     setPadding(0, look.dp(4), 0, 0)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
                 })
             }
             bar.addView(cell, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))

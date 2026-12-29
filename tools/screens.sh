@@ -46,10 +46,25 @@ adb shell cmd connectivity airplane-mode enable; sleep 5
 adb shell input swipe 540 600 540 1800 300; adb shell input swipe 540 600 540 1800 300; sleep 1
 tap "Go outside"; shot today-flight-mode 3
 adb shell cmd connectivity airplane-mode disable
-for s in night check done catchup habits settings past; do open "$s"; shot "$s" 4; done
-open settings; sleep 2; adb shell input swipe 540 1800 540 500 300; shot settings-lower 2
-adb shell input keyevent BACK; sleep 60   # the saved tick should go out by itself now
-adb shell am start -n $PKG/.MainActivity >/dev/null; shot today-after-signal 5
+for s in check done catchup habits settings past; do open "$s"; shot "$s" 4; done
+open check; sleep 3; adb shell input swipe 540 1900 540 400 400; shot check-lower 2
+adb shell input swipe 540 1900 540 400 400; shot check-bottom 2
+open settings; sleep 3; adb shell input swipe 540 1900 540 400 400; shot settings-lower 2
+adb shell input swipe 540 1900 540 400 400; shot settings-bottom 2
+open habits; sleep 3; tap "Exercise"; shot habit-edit 3
+adb shell input keyevent BACK; adb shell input keyevent BACK; sleep 1
+tap "Quests"; shot quests-soon 3
+# A short recording with the screen turned off part of the way through.
+open night; shot night 4
+tap "Start recording"; shot recording 8
+adb shell input keyevent 26; sleep 25             # screen off
+adb shell input keyevent 224; adb shell wm dismiss-keyguard; shot recording-after-screen-off 3
+tap "Next question"; shot recording-q2 2
+tap "Finish for the day"; shot after-recording 6
+sleep 40; shot after-recording-later 1
+adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 20   # the flight mode tick should have gone out by itself
+adb shell input keyevent BACK; adb shell input keyevent BACK; shot today-after-signal 4
+adb shell input swipe 540 1900 540 300 300; adb shell input swipe 540 1900 540 300 300; adb shell input swipe 540 1900 540 300 300; shot today-end 2
 adb logcat -d -s AndroidRuntime:E | tail -60
 echo "----SHOTS-BEGIN----"
 tar -C "$OUT" -czf - . | base64 -w 4000

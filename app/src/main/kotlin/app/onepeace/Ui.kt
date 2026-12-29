@@ -147,8 +147,10 @@ class Look(private val context: Context) {
         var i = 0
         while (i < tiles.size) {
             val r = row().apply { gravity = Gravity.FILL_VERTICAL }
-            r.addView(tiles[i], LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-            if (i + 1 < tiles.size) {
+            val pair = i + 1 < tiles.size
+            // A tile on its own in the last row keeps its own height.
+            r.addView(tiles[i], LinearLayout.LayoutParams(0, if (pair) MATCH_PARENT else WRAP_CONTENT, 1f))
+            if (pair) {
                 r.addView(tiles[i + 1], LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { leftMargin = dp(8) })
             } else {
                 r.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(8) })
@@ -485,7 +487,7 @@ class SceneView(context: Context) : View(context) {
             var seed = 7
             for (i in 0 until 26) {
                 seed = (seed * 1103515245 + 12345) and 0x7fffffff
-                val sx = cols * 45 / 100 + seed % (cols * 55 / 100).coerceAtLeast(1)
+                val sx = cols * 60 / 100 + seed % (cols * 40 / 100).coerceAtLeast(1)
                 seed = (seed * 1103515245 + 12345) and 0x7fffffff
                 val sy = 1 + seed % (rows * 6 / 10).coerceAtLeast(1)
                 rect(c, sx, sy, 1, 1, if (i % 4 == 0) 0xFFB9B0CC.toInt() else 0xFF5B4B7A.toInt())

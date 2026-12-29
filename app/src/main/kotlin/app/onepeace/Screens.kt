@@ -101,7 +101,7 @@ class TodayScreen(act: MainActivity, private val fixed: LocalDate? = null) : Scr
             title = "Evening"
             count = if (day.journalDone) "Night journal done" else "$lit of $GUIDED journal questions done"
         } else {
-            val due = habits.inGroup("Morning", date).filter { !it.solo }
+            val due = habits.inGroup("Morning", date)
             val done = due.count { day.ticked(it) }
             scene.lanterns = due.size; scene.lit = done
             title = if (part == "morning") "Morning" else "Today"
@@ -117,16 +117,7 @@ class TodayScreen(act: MainActivity, private val fixed: LocalDate? = null) : Scr
     }
 
     /** How many of the six journal questions have an answer saved for this day. */
-    private fun questionsDone(day: DayData): Int {
-        var n = 0
-        if (day.gratitudeCount > 0) n++
-        if (day.closeout || day.done.any { it }) n++
-        if ((1..3).any { !day.text["Tomorrow #$it"].isNullOrBlank() }) n++
-        if (day.mood != null) n++
-        if (day.energy != null) n++
-        if (day.closeout || day.felt.isNotEmpty()) n++
-        return n
-    }
+    private fun questionsDone(day: DayData): Int = journalQuestionsDone(day)
 
     private fun recordingCards(): List<View> {
         val out = ArrayList<View>()
@@ -364,4 +355,16 @@ class SoonScreen(act: MainActivity, private val name: String) : Screen(act) {
         val head = look.title(name).apply { setPadding(look.dp(16), look.dp(14), look.dp(16), look.dp(4)) }
         return page(p, top = head)
     }
+}
+
+/** How many of the six journal questions have an answer saved for this day. */
+fun journalQuestionsDone(day: DayData): Int {
+    var n = 0
+    if (day.gratitudeCount > 0) n++
+    if (day.closeout || day.done.any { it }) n++
+    if ((1..3).any { !day.text["Tomorrow #$it"].isNullOrBlank() }) n++
+    if (day.mood != null) n++
+    if (day.energy != null) n++
+    if (day.closeout || day.felt.isNotEmpty()) n++
+    return n
 }
