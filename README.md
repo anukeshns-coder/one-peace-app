@@ -34,6 +34,36 @@ from the repository's secrets, so nobody has to open Cloudflare's settings.
 model (faster-whisper medium.en) on a private recording, and times both. The recording and
 the words stay in a work folder outside this repository. Only numbers are printed.
 
+## Stage 3: habits and voice journal (`app/`)
+
+The real app, "One Peace". It installs beside the recorder test.
+
+- **Today**: tick habits, say when you got up, see today's top 3. Past days open the same
+  screen from Catch up.
+- **Night walk**: one recording for six short questions and then open talk. The recorder is
+  the stage 1 one: it saves as it goes, repairs a cut-off file, and says plainly if a
+  recording has gaps. Afterwards the app shows what it heard; nothing from a recording goes
+  to Notion until "Save the day" is tapped.
+- **Offline first**: every tap is saved on the phone straight away and sent to Notion when
+  there is signal. Changes made on the phone are never overwritten by an older copy.
+- **Habits**: add, rename, retire and reorder. The Worker changes the Habits list and the
+  Log Pose tick box to match. It never removes a column, so old ticks stay.
+- **Evening nudge**: one reminder at a set time, silent if the night journal is done.
+- **Practice mode**: the app starts on practice copies of Log Pose and Habits. The switch
+  to the real ones is in Settings.
+
+The Worker (`worker/`) gained `/days`, `/day`, `/day/journal`, `/habits`, `/extract` and
+`/check`. The phone never holds the Notion key; it talks only to the Worker.
+
+The app's access key is never typed or stored in the code. `tools/app-key.sh` works it out
+from the signing password in the repository's secrets. The build puts it in the app and
+the Worker's deploy stores only its hash. To lock out a lost phone, raise the number in
+`app-key-version.txt`, then run "Deploy the Worker" and "Build the app" again.
+
+On a work branch the build also runs the app on a test phone inside GitHub and takes a
+picture of each screen (`tools/screens.sh`). A signed app file is published only from
+`main` or when "Build the app" is started by hand.
+
 ## Building
 
 GitHub Actions builds the app (`.github/workflows/build.yml`) and puts the `.apk` on the
