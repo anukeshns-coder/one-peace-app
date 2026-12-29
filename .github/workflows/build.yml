@@ -1,20 +1,27 @@
 name: Build the app
 
 # Runs each time the code changes, or when started by hand from the Actions tab.
-# It builds the app file, signs it with the key kept in this repository's secrets,
-# and puts it on the Releases page so it can be downloaded on the phone.
+# On the main branch, or when started by hand, it builds the app file, signs it with the
+# key kept in this repository's secrets, and puts it on the Releases page so it can be
+# downloaded on the phone. On a work branch it only checks the code and takes pictures
+# of the screens on a test phone; nothing is published.
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ["**.md"]
+    branches: [main, claude/project-thread-ephstz]
+    paths-ignore: ["**.md", "worker/**"]
   workflow_dispatch:
+    inputs:
+      screens:
+        description: "Also run the app on a test phone and take pictures"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # needed to publish the app file on the Releases page
 
 concurrency:
-  group: build
+  group: build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -23,6 +30,7 @@ jobs:
     timeout-minutes: 25
     env:
       BUILD_NUMBER: ${{ github.run_number }}
+      PUBLISH: ${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,11 +40,18 @@ jobs:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$SIGNING_PASSWORD" ]; then
+          if [ "$PUBLISH" != "yes" ]; then
+            echo "::notice::Work branch: this run only checks the code. Nothing is published."
+            echo "found=no" >> "$GITHUB_OUTPUT"
+          elif [ -z "$KEYSTORE_B64" ] || [ -z "$SIGNING_PASSWORD" ]; then
             echo "::notice::No signing key yet, so this run only checks that the code builds. Run 'Make the signing key' once to get an installable app."
             echo "found=no" >> "$GITHUB_OUTPUT"
           else
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            # The app's key for the Worker, worked out from the signing password. Hidden in the log.
+            APP_ACCESS_KEY="$(tools/app-key.sh)"
+            echo "::add-mask::$APP_ACCESS_KEY"
+            echo "APP_ACCESS_KEY=$APP_ACCESS_KEY" >> "$GITHUB_ENV"
             echo "found=yes" >> "$GITHUB_OUTPUT"
           fi
 
@@ -47,26 +62,26 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Check the code builds (no key yet, nothing is published)
+      - name: Check the code builds (nothing is published)
         if: steps.key.outputs.found == 'no'
-        run: ./gradlew --no-daemon :recordertest:testDebugUnitTest :recordertest:assembleDebug
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
       - name: Run the checks and build the app
         if: steps.key.outputs.found == 'yes'
         env:
           SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        run: ./gradlew --no-daemon :recordertest:testReleaseUnitTest :recordertest:assembleRelease
+        run: ./gradlew --no-daemon :app:testReleaseUnitTest :app:assembleRelease
 
       - name: Check the app file is signed
         if: steps.key.outputs.found == 'yes'
         run: |
-          APK=recordertest/build/outputs/apk/release/recordertest-release.apk
+          APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           # apksigner stops the build here if the file is not properly signed.
           "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/signature.txt"
           grep -iE "certificate (DN|SHA-256)" "$RUNNER_TEMP/signature.txt" || cat "$RUNNER_TEMP/signature.txt"
-          cp "$APK" "walk-recorder-test-$BUILD_NUMBER.apk"
+          cp "$APK" "one-peace-$BUILD_NUMBER.apk"
 
       - name: Remove the key from the build machine
         if: always()
@@ -77,6 +92,43 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-$BUILD_NUMBER" "walk-recorder-test-$BUILD_NUMBER.apk" \
-            --title "Walk recorder test, build $BUILD_NUMBER" \
+          gh release create "build-$BUILD_NUMBER" "one-peace-$BUILD_NUMBER.apk" \
+            --target "$GITHUB_SHA" \
+            --title "One Peace, build $BUILD_NUMBER" \
             --notes "Open this page on the phone and tap the .apk file to download it, then tap it to install."
+
+  # Runs the app on a test phone inside GitHub and takes a picture of each screen.
+  # It uses the practice copies in Notion, never the real ones.
+  screens:
+    if: github.ref != 'refs/heads/main' && (github.event_name == 'push' || inputs.screens)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work out the app's key
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          APP_ACCESS_KEY="$(tools/app-key.sh)"
+          echo "::add-mask::$APP_ACCESS_KEY"
+          echo "APP_ACCESS_KEY=$APP_ACCESS_KEY" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Let the test phone run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -timezone Australia/Melbourne
+          disable-animations: true
+          script: bash tools/screens.sh app/build/outputs/apk/debug/app-debug.apk
