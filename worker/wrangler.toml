@@ -1,6 +1,6 @@
 # The One Peace app's small Cloudflare Worker.
 # It sits between the phone and the services the app uses, so no key ever lives on the phone.
-# Stage 2 (voice test) gives it one job: turn speech into text with Workers AI.
+# It turns speech into text with Workers AI and passes the app's saves on to Notion.
 
 name = "one-peace"
 main = "src/index.js"
@@ -16,6 +16,16 @@ binding = "AI"
 enabled = false   # request logs stay off: the audio and the text are private
 
 [vars]
-# SHA-256 of each access key that may call this Worker, separated by commas.
+# SHA-256 of each test key that may call this Worker, separated by commas.
 # Only the hash is kept here. A hash of a long random key cannot be turned back into the key.
-ACCESS_KEY_SHA256 = "8f1efa67a883e7a57dfe89c805fac61446ff0d10348f1cf251dfe418ccbe124a"
+# The phone app's own key is not here: the deploy sets its hash as the secret APP_KEY_SHA256.
+ACCESS_KEY_SHA256 = "5c0c01201b5a50a294a73e9f675911c2085150ab7c9f7a7bab4fa5a4cedb64e2"
+
+# Which Notion databases the app uses (data source ids). These are addresses, not keys.
+LOG_POSE_DS = "84d148cb-1b98-44b5-b60d-26189eddeea7"
+HABITS_DS = "442d5252-3692-818b-a46b-000b5ec53396"
+CAPTAIN_PAGE = "400d5252-3692-8126-afa6-f5968fe123ab"
+
+# The practice copies, used when a request says "x-space: practice".
+PRACTICE_LOG_POSE_DS = "445d5252-3692-81da-9ac4-000be72fc7f4"
+PRACTICE_HABITS_DS = "445d5252-3692-8166-a372-000b79cd34e7"

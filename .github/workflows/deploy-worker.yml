@@ -7,13 +7,15 @@ name: Deploy the Worker
 # settings and no key is ever in the code or in a log:
 #   CLOUDFLARE_ACCOUNT_ID   which Cloudflare account to deploy to
 #   CLOUDFLARE_API_TOKEN    lets this workflow deploy the Worker
-#   NOTION_TOKEN            (optional for now) copied into the Worker's own locked
-#                           secrets, ready for the stage that talks to Notion
+#   NOTION_TOKEN            copied into the Worker's own locked secrets, so the Worker
+#                           can save to Notion
+#   SIGNING_PASSWORD        used only to work out the phone app's access key, whose
+#                           hash is stored in the Worker (see tools/app-key.sh)
 
 on:
   push:
-    branches: [main, claude/project-thread-nmbqlf]
-    paths: ["worker/**", ".github/workflows/deploy-worker.yml"]
+    branches: [main, claude/project-thread-ephstz]
+    paths: ["worker/**", ".github/workflows/deploy-worker.yml", "app-key-version.txt", "tools/app-key.sh"]
   workflow_dispatch:
 
 permissions:
@@ -100,11 +102,27 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$NOTION_TOKEN" ]; then
-            echo "::notice::NOTION_TOKEN is not saved yet. That is fine for the voice test."
+            echo "::warning::NOTION_TOKEN is not saved yet, so the app cannot save to Notion."
             exit 0
           fi
           printf '%s' "$NOTION_TOKEN" | npx --yes "wrangler@$WRANGLER_VERSION" secret put NOTION_TOKEN > /dev/null
           echo "Notion key copied."
+
+      - name: Tell the Worker which key the phone app uses
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::notice::No signing key yet, so there is no app key to set."
+            exit 0
+          fi
+          key=$(../tools/app-key.sh)
+          echo "::add-mask::$key"
+          # Only the hash goes to the Worker. It cannot be turned back into the key.
+          printf '%s' "$key" | sha256sum | cut -d' ' -f1 | tr -d '\n' \
+            | npx --yes "wrangler@$WRANGLER_VERSION" secret put APP_KEY_SHA256 > /dev/null
+          echo "App key hash stored."
 
       - name: Check the Worker answers
         run: |

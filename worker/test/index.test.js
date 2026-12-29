@@ -66,5 +66,7 @@ test("a model failure gives a clear error and no words", async () => {
 test("other paths and methods", async () => {
   const env = await makeEnv(async () => ({ text: "x" }));
   assert.equal((await worker.fetch(new Request("https://w.example/"), env)).status, 404);
-  assert.equal((await worker.fetch(new Request("https://w.example/transcribe"), env)).status, 405);
+  assert.equal((await worker.fetch(new Request("https://w.example/transcribe"), env)).status, 401);
+  assert.equal((await worker.fetch(new Request("https://w.example/transcribe", { headers: { authorization: `Bearer ${KEY}` } }), env)).status, 405);
+  assert.equal((await worker.fetch(new Request("https://w.example/days?from=2026-12-01&to=2026-12-02"), env)).status, 401);
 });

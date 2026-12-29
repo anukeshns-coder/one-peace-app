@@ -1,13 +1,24 @@
 // The One Peace app's Worker.
 //
-//   GET  /health      -> { ok: true }                      (no key needed, says nothing else)
-//   POST /transcribe  -> { text, ms, bytes, model, ... }   (needs the access key)
+//   GET  /health        -> { ok: true }                    (no key needed, says nothing else)
+//   POST /transcribe    -> { text, ms, bytes, model, ... } (everything below needs the access key)
+//   POST /extract       -> entries suggested from spoken words
+//   GET  /check         -> is Notion reachable and set up?
+//   GET  /days?from&to  -> the days in Log Pose between two dates
+//   POST /day           -> save fields on one day (makes the day's page if missing)
+//   POST /day/journal   -> add a spoken journal to the body of a day's page
+//   GET  /habits        -> the habit list
+//   POST /habits        -> one change to the habit list
+//
+// Requests for Notion carry "x-space: practice" to use the practice copies.
 //
 // /transcribe takes the audio file as the request body (WAV, FLAC, MP3, M4A, OGG) and
 // returns the words. Nothing is stored and nothing is logged: the audio and the text
 // only pass through.
 
 import { Buffer } from "node:buffer";
+import { NotionError, spaceFor, check, readDays, saveDay, addJournal, readHabits, changeHabit } from "./notion.js";
+import { extract } from "./extract.js";
 
 export const MODEL = "@cf/openai/whisper-large-v3-turbo";
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
@@ -32,7 +43,9 @@ function sameText(a, b) {
 }
 
 export async function hasAccess(request, env) {
-  const allowed = String(env.ACCESS_KEY_SHA256 || "")
+  // ACCESS_KEY_SHA256 is in wrangler.toml (test keys). APP_KEY_SHA256 is a secret set by
+  // the deploy: the hash of the key built into the phone app.
+  const allowed = `${env.ACCESS_KEY_SHA256 || ""},${env.APP_KEY_SHA256 || ""}`
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter((s) => /^[0-9a-f]{64}$/.test(s));
@@ -81,15 +94,71 @@ async function transcribe(request, env, url) {
   });
 }
 
+async function readJson(request) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > 512 * 1024) return null;
+  try {
+    const body = await request.json();
+    return body && typeof body === "object" ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+async function notionRoute(request, env, url) {
+  const space = spaceFor(request, env);
+  if (!space) return reply(503, { error: "space_not_set_up" });
+  const get = request.method === "GET";
+  const post = request.method === "POST";
+  const body = post ? await readJson(request) : null;
+  if (post && !body) return reply(400, { error: "bad_json" });
+  try {
+    if (url.pathname === "/check" && get) {
+      return reply(200, { ...(await check(env, space)), voice: !!env.AI, practice: space.practice });
+    }
+    if (url.pathname === "/days" && get) {
+      return reply(200, { days: await readDays(env, space, url.searchParams.get("from"), url.searchParams.get("to")) });
+    }
+    if (url.pathname === "/day" && post) return reply(200, await saveDay(env, space, body));
+    if (url.pathname === "/day/journal" && post) return reply(200, await addJournal(env, space, body));
+    if (url.pathname === "/habits" && get) return reply(200, await readHabits(env, space));
+    if (url.pathname === "/habits" && post) return reply(200, await changeHabit(env, space, body));
+    return reply(405, { error: "wrong_method" });
+  } catch (err) {
+    if (err instanceof NotionError) {
+      const status = err.status >= 400 && err.status < 600 ? err.status : 502;
+      return reply(status === 401 ? 502 : status, { error: err.code, detail: err.message });
+    }
+    return reply(500, { error: "worker_error" });
+  }
+}
+
+const NOTION_PATHS = new Set(["/check", "/days", "/day", "/day/journal", "/habits"]);
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") return reply(200, { ok: true });
+    const known = url.pathname === "/transcribe" || url.pathname === "/extract" || NOTION_PATHS.has(url.pathname);
+    if (!known) return reply(404, { error: "not_found" });
+    if (!(await hasAccess(request, env))) return reply(401, { error: "no_access" });
+
     if (url.pathname === "/transcribe") {
       if (request.method !== "POST") return reply(405, { error: "use_post" });
-      if (!(await hasAccess(request, env))) return reply(401, { error: "no_access" });
       return transcribe(request, env, url);
     }
-    return reply(404, { error: "not_found" });
+    if (url.pathname === "/extract") {
+      if (request.method !== "POST") return reply(405, { error: "use_post" });
+      const body = await readJson(request);
+      if (!body) return reply(400, { error: "bad_json" });
+      try {
+        return reply(200, await extract(env, body));
+      } catch (err) {
+        // "JSON Mode couldn't be met" and the daily limit both land here. The app
+        // falls back to plain taps.
+        return reply(200, { ok: false, error: "model_failed", detail: String(err?.message || err).slice(0, 200) });
+      }
+    }
+    return notionRoute(request, env, url);
   },
 };
