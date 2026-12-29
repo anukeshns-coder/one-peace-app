@@ -198,10 +198,18 @@ export async function saveDay(env, space, body, fetcher = fetch) {
   if (space.captain) first.Captain = { relation: [{ id: space.captain }] };
   const before = await findDay(env, space, previousDate(date), fetcher);
   if (before) first["Previous day"] = { relation: [{ id: before.id }] };
-  const page = await call(env, "POST", "/pages", {
-    parent: { type: "data_source_id", data_source_id: space.logPose },
-    properties: { ...first, ...properties },
-  }, fetcher);
+  const parent = { type: "data_source_id", data_source_id: space.logPose };
+  let page;
+  try {
+    page = await call(env, "POST", "/pages", { parent, properties: { ...first, ...properties } }, fetcher);
+  } catch (err) {
+    // A copy of Log Pose may have no "Captain" or "Previous day" field. The day is still
+    // made, just without those two links.
+    if (!(err instanceof NotionError) || err.code !== "validation_error" || !/Captain|Previous day/.test(err.message)) throw err;
+    delete first.Captain;
+    delete first["Previous day"];
+    page = await call(env, "POST", "/pages", { parent, properties: { ...first, ...properties } }, fetcher);
+  }
   return { pageId: page.id, created: true };
 }
 

@@ -187,3 +187,13 @@ test("short spoken answers for mood and energy are read by plain rules", () => {
   assert.equal(out.mood, 1);
   assert.equal(out.energy, 2);
 });
+
+test("a Log Pose copy with no link fields still gets its day page", async () => {
+  const notion = makeFakeNotion();
+  notion.addSource("lp", { Day: "title", Date: "date", "Grateful 1": "rich_text" });
+  await saveDay(env, space, { date: "2026-12-29", props: {} }, notion.fetcher);
+  const b = await saveDay(env, { ...env }, { ...space, captain: "cap" } && space, { date: "2026-12-30", title: "Wed 30 Dec", props: { "Grateful 1": { t: "text", v: "x" } } }, notion.fetcher);
+  assert.equal(b.created, true);
+  assert.equal(notion.read(b.pageId)["Grateful 1"], "x");
+  assert.equal(notion.pages.size, 2);
+});
